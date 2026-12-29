@@ -21,6 +21,9 @@ const (
 	LabelAppName     = "aura.app_name"
 	LabelReleaseID   = "aura.release_id"
 	LabelDevInstance = "aura.dev_instance"
+	LabelServiceID   = "aura.service_id"
+	LabelServiceKind = "aura.service_kind"
+	LabelServiceName = "aura.service_name"
 )
 
 type BuildRequest struct {
@@ -56,6 +59,21 @@ type RunRequest struct {
 	DevInst       string
 }
 
+type ServiceRunRequest struct {
+	Image       string
+	Name        string
+	MemoryMB    int
+	CPUCores    float64
+	Env         map[string]string
+	NetworkName string
+	Volumes     []VolumeMount
+	ServerID    string
+	ServiceID   string
+	ServiceKind string
+	ServiceName string
+	DevInst     string
+}
+
 type ContainerInfo struct {
 	ID          string
 	Name        string
@@ -70,10 +88,20 @@ type ContainerInfo struct {
 type Runtime interface {
 	Build(ctx context.Context, req BuildRequest) (imageID string, output string, err error)
 	EnsureNetwork(ctx context.Context, name, serverID, appID, devInst string) error
+	ConnectNetwork(ctx context.Context, networkName, containerID string) error
+	DisconnectNetwork(ctx context.Context, networkName, containerID string) error
+	RemoveNetwork(ctx context.Context, name string) error
 	EnsureVolume(ctx context.Context, name, serverID, appID, devInst string) error
+	RemoveVolume(ctx context.Context, name string) error
 	RunCandidate(ctx context.Context, req RunRequest) (containerID string, hostPort int, err error)
 	RunWorker(ctx context.Context, req RunRequest) (containerID string, err error)
+	RunService(ctx context.Context, req ServiceRunRequest) (containerID string, err error)
+	StartContainer(ctx context.Context, containerID string) error
+	StopContainer(ctx context.Context, containerID string, grace time.Duration) error
 	StopAndRemove(ctx context.Context, containerID string, grace time.Duration) error
+	Exec(ctx context.Context, containerID string, cmd []string) (string, error)
+	ExecBytes(ctx context.Context, containerID string, cmd []string) ([]byte, error)
+	ExecWithInput(ctx context.Context, containerID string, stdin []byte, cmd []string) (string, error)
 	RemoveImage(ctx context.Context, imageID string) error
 	ImageExists(ctx context.Context, imageID string) (bool, error)
 	ListManagedContainers(ctx context.Context, serverID, devInstance string) ([]ContainerInfo, error)
@@ -198,6 +226,146 @@ func (c *CLIRuntime) EnsureVolume(ctx context.Context, name, serverID, appID, de
 	args = append(args, name)
 	_, err := c.run(ctx, args...)
 	return err
+}
+
+func (c *CLIRuntime) ConnectNetwork(ctx context.Context, networkName, containerID string) error {
+	if networkName == "" || containerID == "" {
+		return nil
+	}
+	_, err := c.run(ctx, "network", "connect", networkName, containerID)
+	if err != nil && strings.Contains(err.Error(), "already exists in network") {
+		return nil
+	}
+	return err
+}
+
+func (c *CLIRuntime) DisconnectNetwork(ctx context.Context, networkName, containerID string) error {
+	if networkName == "" || containerID == "" {
+		return nil
+	}
+	_, err := c.run(ctx, "network", "disconnect", networkName, containerID)
+	if err != nil && (strings.Contains(err.Error(), "is not connected") || strings.Contains(err.Error(), "No such container") || strings.Contains(err.Error(), "No such network")) {
+		return nil
+	}
+	return err
+}
+
+func (c *CLIRuntime) RemoveNetwork(ctx context.Context, name string) error {
+	if name == "" {
+		return nil
+	}
+	_, err := c.run(ctx, "network", "rm", name)
+	if err != nil && strings.Contains(err.Error(), "No such network") {
+		return nil
+	}
+	return err
+}
+
+func (c *CLIRuntime) RemoveVolume(ctx context.Context, name string) error {
+	if name == "" {
+		return nil
+	}
+	_, err := c.run(ctx, "volume", "rm", name)
+	if err != nil && strings.Contains(err.Error(), "No such volume") {
+		return nil
+	}
+	return err
+}
+
+func (c *CLIRuntime) RunService(ctx context.Context, req ServiceRunRequest) (string, error) {
+	memMB := req.MemoryMB
+	if memMB <= 0 {
+		memMB = 256
+	}
+	cpus := req.CPUCores
+	if cpus <= 0 {
+		cpus = 1.0
+	}
+	args := []string{
+		"run", "-d",
+		"--restart", "unless-stopped",
+		"--name", req.Name,
+		"--memory", fmt.Sprintf("%dm", memMB),
+		"--cpus", fmt.Sprintf("%.2f", cpus),
+		"--log-driver", "json-file",
+		"--log-opt", "max-size=10m",
+		"--log-opt", "max-file=3",
+		"--security-opt", "no-new-privileges:true",
+		"--label", LabelManaged + "=true",
+		"--label", LabelServerID + "=" + req.ServerID,
+		"--label", LabelServiceID + "=" + req.ServiceID,
+		"--label", LabelServiceKind + "=" + req.ServiceKind,
+		"--label", LabelServiceName + "=" + req.ServiceName,
+	}
+	if req.NetworkName != "" {
+		args = append(args, "--network", req.NetworkName)
+	}
+	if req.DevInst != "" {
+		args = append(args, "--label", LabelDevInstance+"="+req.DevInst)
+	}
+	for _, v := range req.Volumes {
+		args = append(args, "-v", fmt.Sprintf("%s:%s", v.VolumeName, v.MountPath))
+	}
+	for k, v := range req.Env {
+		args = append(args, "-e", fmt.Sprintf("%s=%s", k, v))
+	}
+	args = append(args, req.Image)
+
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return "", fmt.Errorf("docker run service %s failed: %w", req.ServiceName, err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+func (c *CLIRuntime) StartContainer(ctx context.Context, containerID string) error {
+	if containerID == "" {
+		return nil
+	}
+	_, err := c.run(ctx, "start", containerID)
+	return err
+}
+
+func (c *CLIRuntime) StopContainer(ctx context.Context, containerID string, grace time.Duration) error {
+	if containerID == "" {
+		return nil
+	}
+	secs := max(1, int(grace.Seconds()))
+	_, err := c.run(ctx, "stop", "-t", strconv.Itoa(secs), containerID)
+	if err != nil && strings.Contains(err.Error(), "No such container") {
+		return nil
+	}
+	return err
+}
+
+func (c *CLIRuntime) Exec(ctx context.Context, containerID string, cmd []string) (string, error) {
+	args := append([]string{"exec", containerID}, cmd...)
+	return c.run(ctx, args...)
+}
+
+func (c *CLIRuntime) ExecBytes(ctx context.Context, containerID string, cmd []string) ([]byte, error) {
+	args := append([]string{"exec", containerID}, cmd...)
+	proc := exec.CommandContext(ctx, c.bin(), args...)
+	var stdout, stderr bytes.Buffer
+	proc.Stdout = &stdout
+	proc.Stderr = &stderr
+	if err := proc.Run(); err != nil {
+		return nil, fmt.Errorf("docker %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+func (c *CLIRuntime) ExecWithInput(ctx context.Context, containerID string, stdin []byte, cmd []string) (string, error) {
+	args := append([]string{"exec", "-i", containerID}, cmd...)
+	proc := exec.CommandContext(ctx, c.bin(), args...)
+	proc.Stdin = bytes.NewReader(stdin)
+	var out bytes.Buffer
+	proc.Stdout = &out
+	proc.Stderr = &out
+	if err := proc.Run(); err != nil {
+		return "", fmt.Errorf("docker %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(out.String()))
+	}
+	return out.String(), nil
 }
 
 func (c *CLIRuntime) RunCandidate(ctx context.Context, req RunRequest) (string, int, error) {

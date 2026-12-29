@@ -51,6 +51,8 @@ func main() {
 		handleKeys(ctx, cli, os.Args[2:])
 	case "domains":
 		handleDomains(ctx, cli, os.Args[2:])
+	case "postgres", "pg":
+		handlePostgres(ctx, cli, os.Args[2:])
 	case "backup":
 		handleBackup(ctx, cli, os.Args[2:])
 	case "blueprint":
@@ -344,5 +346,6 @@ Usage:
   aura releases list <app>
   aura rollback <app> --release <release_id> [--wait]
   aura logs <app> [--tail 50] [--since 1h] [--release <release_id>]
-  aura events [--after 0] [--once]`)
+  aura events [--after 0] [--once]
+  aura postgres list|create|info|link|unlink|start|stop|restore|destroy`)
 }

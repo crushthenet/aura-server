@@ -130,3 +130,65 @@ paths:
       summary: Resumable SSE event stream (supports Last-Event-ID or ?after=)
       responses:
         '200': { description: text/event-stream }
+  /v1/services:
+    get:
+      summary: List managed backing services (optional ?kind=postgres)
+      responses:
+        '200': { description: Service inventory }
+    post:
+      summary: Provision a managed backing service (e.g. Postgres)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201': { description: Created service }
+        '409': { description: SERVICE_EXISTS }
+  /v1/services/{id}:
+    get:
+      summary: Get service details and linked apps
+      responses:
+        '200': { description: Service and links }
+  /v1/services/{id}/link:
+    post:
+      summary: Link a service to an app (attaches private network and injects encrypted DATABASE_URL)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Link created }
+        '409': { description: LINK_CONFLICT }
+  /v1/services/{id}/unlink:
+    post:
+      summary: Unlink a service from an app
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Link removed }
+  /v1/services/{id}/start:
+    post:
+      summary: Start a stopped service container
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Service started }
+  /v1/services/{id}/stop:
+    post:
+      summary: Stop a running service container
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Service stopped }
+  /v1/services/{id}/destroy:
+    post:
+      summary: Destroy an unlinked service container and optionally its volume
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Service destroyed }
+        '409': { description: SERVICE_LINKED }
+  /v1/services/{id}/restore:
+    post:
+      summary: Restore a Postgres service from an encrypted backup bundle (or run a non-destructive restore drill with drill=true)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: Restore or drill result }
+        '400': { description: CONFIRMATION_REQUIRED }

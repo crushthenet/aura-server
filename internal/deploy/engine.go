@@ -403,6 +403,12 @@ func (e *Engine) activateRelease(ctx context.Context, op *state.Operation, app s
 	rel.ContainerID = cid
 	rel.HostPort = hostPort
 	_ = e.store.UpdateRelease(ctx, rel)
+	linkedServices, _ := e.store.ListServicesForApp(ctx, app.ID)
+	for _, svc := range linkedServices {
+		if connErr := e.runtime.ConnectNetwork(ctx, svc.NetworkName, cid); connErr != nil {
+			e.log.Warn("connect linked service network failed", "app", app.Name, "service", svc.Name, slog.Any("error", connErr))
+		}
+	}
 	e.finishStep(ctx, stepID, "succeeded", fmt.Sprintf("Candidate listening on 127.0.0.1:%d", hostPort))
 
 	// Step 5: Direct readiness probe (consecutive 2xx before deadline)
@@ -535,6 +541,11 @@ func (e *Engine) activateRelease(ctx context.Context, op *state.Operation, app s
 		if wErr != nil {
 			e.log.Warn("worker start failed", "app", app.Name, "worker", w.Name, slog.Any("error", wErr))
 			continue
+		}
+		for _, svc := range linkedServices {
+			if connErr := e.runtime.ConnectNetwork(ctx, svc.NetworkName, wCID); connErr != nil {
+				e.log.Warn("connect worker to service network failed", "app", app.Name, "worker", w.Name, "service", svc.Name, slog.Any("error", connErr))
+			}
 		}
 		_, _ = e.store.SaveWorkerInstance(ctx, state.WorkerInstance{
 			AppID:       app.ID,

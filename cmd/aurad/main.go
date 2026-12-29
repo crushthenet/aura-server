@@ -23,6 +23,7 @@ import (
 	"github.com/crushthenet/aura-server/internal/jobs"
 	"github.com/crushthenet/aura-server/internal/policy"
 	"github.com/crushthenet/aura-server/internal/proxy"
+	"github.com/crushthenet/aura-server/internal/services"
 	"github.com/crushthenet/aura-server/internal/state"
 )
 
@@ -159,8 +160,16 @@ func main() {
 		ReadyCheck:      store.Ping,
 		ShutdownTimeout: 10 * time.Second,
 	})
+	svcMgr := services.NewManager(services.Config{
+		ServerID:    srvRec.ID,
+		DevInstance: *devInstance,
+		SecretBox:   secretBox,
+		Logger:      log,
+	}, store, rt, bus)
+
 	apiHandler := api.NewHandler(srvRec.ID, *dataDir, store, engine, rt, bus, log)
 	apiHandler.ConfigureM2(secretBox, auraBin, sock, tf)
+	apiHandler.ConfigureServices(svcMgr)
 	apiHandler.RegisterRoutes(webSrv)
 	_ = os.Remove(sock)
 	ln, err := net.Listen("unix", sock)

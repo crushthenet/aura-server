@@ -55,15 +55,25 @@ type AppBlueprint struct {
 	CustomDomains   []string `json:"custom_domains,omitempty"`
 }
 
+type ServiceBlueprint struct {
+	Name       string   `json:"name"`
+	Kind       string   `json:"kind"`
+	Image      string   `json:"image"`
+	DBName     string   `json:"db_name,omitempty"`
+	DBUser     string   `json:"db_user,omitempty"`
+	LinkedApps []string `json:"linked_apps,omitempty"`
+}
+
 // Blueprint is a versioned, secret-free server definition for rebuilding on a clean VM.
 type Blueprint struct {
-	SchemaVersion   string         `json:"schema_version"`
-	SourceServerID  string         `json:"source_server_id"`
-	SourceName      string         `json:"source_name"`
-	DesiredRevision int64          `json:"desired_revision"`
-	AppliedRevision int64          `json:"applied_revision"`
-	ExportedAt      string         `json:"exported_at"`
-	Apps            []AppBlueprint `json:"apps"`
+	SchemaVersion   string             `json:"schema_version"`
+	SourceServerID  string             `json:"source_server_id"`
+	SourceName      string             `json:"source_name"`
+	DesiredRevision int64              `json:"desired_revision"`
+	AppliedRevision int64              `json:"applied_revision"`
+	ExportedAt      string             `json:"exported_at"`
+	Apps            []AppBlueprint     `json:"apps"`
+	Services        []ServiceBlueprint `json:"services,omitempty"`
 }
 
 // ExportBlueprint builds a secret-free versioned server blueprint from SQLite.
@@ -110,6 +120,24 @@ func ExportBlueprint(ctx context.Context, store *state.Store) (Blueprint, error)
 		}
 		bp.Apps = append(bp.Apps, ab)
 	}
+	if svcs, sErr := store.ListServices(ctx, ""); sErr == nil && len(svcs) > 0 {
+		bp.Services = make([]ServiceBlueprint, 0, len(svcs))
+		for _, sv := range svcs {
+			sb := ServiceBlueprint{
+				Name:   sv.Name,
+				Kind:   sv.Kind,
+				Image:  sv.Image,
+				DBName: sv.DBName,
+				DBUser: sv.DBUser,
+			}
+			if links, lErr := store.ListServiceLinksByService(ctx, sv.ID); lErr == nil {
+				for _, l := range links {
+					sb.LinkedApps = append(sb.LinkedApps, l.AppName)
+				}
+			}
+			bp.Services = append(bp.Services, sb)
+		}
+	}
 	return bp, nil
 }
 
@@ -138,8 +166,14 @@ func LoadOrCreateRecoveryKey(keyPath string) ([]byte, error) {
 }
 
 // CreateBundle creates an AES-256-GCM encrypted backup bundle containing a consistent SQLite snapshot,
-// versioned server blueprint, and manifest with SHA-256 member checksums.
-func CreateBundle(ctx context.Context, store *state.Store, outputPath, keyPath string) (Manifest, int64, string, error) {
+// versioned server blueprint, optional Postgres pg_dump snapshots, and manifest with SHA-256 member checksums.
+func CreateBundle(ctx context.Context, store *state.Store, outputPath, keyPath string, opts ...BundleOption) (Manifest, int64, string, error) {
+	var cfg bundleConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	key, err := LoadOrCreateRecoveryKey(keyPath)
 	if err != nil {
 		return Manifest{}, 0, "", err
@@ -178,6 +212,19 @@ func CreateBundle(ctx context.Context, store *state.Store, outputPath, keyPath s
 	}{
 		{name: "blueprint.json", data: bpBytes},
 		{name: "aurad.db", data: dbBytes},
+	}
+
+	if cfg.pgRuntime != nil {
+		dumps, err := dumpAllPostgres(ctx, store, cfg.pgRuntime)
+		if err != nil {
+			return Manifest{}, 0, "", err
+		}
+		for _, d := range dumps {
+			members = append(members, struct {
+				name string
+				data []byte
+			}{name: d.MemberName, data: d.Data})
+		}
 	}
 
 	manifest := Manifest{
@@ -329,6 +376,22 @@ func RestoreIntoNewTarget(ctx context.Context, bundlePath, keyPath, targetDir st
 	dbPath := filepath.Join(targetDir, "aurad.db")
 	if err := os.WriteFile(dbPath, files["aurad.db"], 0o600); err != nil {
 		return Blueprint{}, state.Server{}, err
+	}
+	for name, data := range files {
+		if !strings.HasPrefix(name, "services/postgres/") || !strings.HasSuffix(name, ".dump") {
+			continue
+		}
+		clean := filepath.Clean(name)
+		if strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
+			continue
+		}
+		dest := filepath.Join(targetDir, clean)
+		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+			return Blueprint{}, state.Server{}, err
+		}
+		if err := os.WriteFile(dest, data, 0o600); err != nil {
+			return Blueprint{}, state.Server{}, err
+		}
 	}
 
 	restoredStore, err := state.Open(ctx, dbPath)

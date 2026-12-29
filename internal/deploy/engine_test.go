@@ -62,8 +62,48 @@ func (f *fakeRuntime) EnsureNetwork(ctx context.Context, name, serverID, appID, 
 	return nil
 }
 
+func (f *fakeRuntime) ConnectNetwork(ctx context.Context, networkName, containerID string) error {
+	return nil
+}
+
+func (f *fakeRuntime) DisconnectNetwork(ctx context.Context, networkName, containerID string) error {
+	return nil
+}
+
+func (f *fakeRuntime) RemoveNetwork(ctx context.Context, name string) error {
+	return nil
+}
+
 func (f *fakeRuntime) EnsureVolume(ctx context.Context, name, serverID, appID, devInst string) error {
 	return nil
+}
+
+func (f *fakeRuntime) RemoveVolume(ctx context.Context, name string) error {
+	return nil
+}
+
+func (f *fakeRuntime) RunService(ctx context.Context, req docker.ServiceRunRequest) (string, error) {
+	return "svc-" + req.Name, nil
+}
+
+func (f *fakeRuntime) StartContainer(ctx context.Context, containerID string) error {
+	return nil
+}
+
+func (f *fakeRuntime) StopContainer(ctx context.Context, containerID string, grace time.Duration) error {
+	return nil
+}
+
+func (f *fakeRuntime) Exec(ctx context.Context, containerID string, cmd []string) (string, error) {
+	return "accepting connections", nil
+}
+
+func (f *fakeRuntime) ExecBytes(ctx context.Context, containerID string, cmd []string) ([]byte, error) {
+	return []byte("PGDMP-fake"), nil
+}
+
+func (f *fakeRuntime) ExecWithInput(ctx context.Context, containerID string, stdin []byte, cmd []string) (string, error) {
+	return "ok", nil
 }
 
 func (f *fakeRuntime) RunWorker(ctx context.Context, req docker.RunRequest) (string, error) {

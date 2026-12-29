@@ -27,6 +27,7 @@ import (
 	"github.com/crushthenet/aura-server/internal/events"
 	"github.com/crushthenet/aura-server/internal/gitreceive"
 	"github.com/crushthenet/aura-server/internal/policy"
+	"github.com/crushthenet/aura-server/internal/services"
 	"github.com/crushthenet/aura-server/internal/state"
 )
 
@@ -45,6 +46,7 @@ type Handler struct {
 	auraBin    string
 	secretBox   *state.SecretBox
 	dnsResolver domains.Resolver
+	services    *services.Manager
 	store       *state.Store
 	engine     *deploy.Engine
 	runtime    docker.Runtime
@@ -89,6 +91,7 @@ func (h *Handler) RegisterRoutes(srv *webkit.Server) {
 	h.registerM2Routes(mux)
 	h.registerDomainRoutes(mux)
 	h.registerBackupRoutes(mux)
+	h.registerServiceRoutes(mux)
 }
 
 func (h *Handler) auth(requiredScope string, next http.HandlerFunc) http.Handler {
@@ -135,7 +138,7 @@ func (h *Handler) handleGetServer(w http.ResponseWriter, r *http.Request) {
 		"applied_revision": srv.AppliedRevision,
 		"dev_instance":     srv.DevInstance,
 		"health":           "ok",
-		"capabilities":     []string{"deploy.v1", "rollback.v1", "events.sse", "idempotency.v1"},
+		"capabilities":     []string{"deploy.v1", "rollback.v1", "events.sse", "idempotency.v1", "services.postgres.v1"},
 		"resources": map[string]any{
 			"disk_free_mb": diskFreeMB,
 			"num_cpu":      runtime.NumCPU(),

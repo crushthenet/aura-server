@@ -42,9 +42,20 @@ func (e *Engine) ReconcileOnStartup(ctx context.Context) error {
 		e.log.Warn("reconcile: unable to list docker containers", slog.Any("error", err))
 	} else {
 		runningByRelease := map[string]bool{}
+		runningByID := map[string]bool{}
 		for _, c := range containers {
 			if c.State == "running" {
 				runningByRelease[c.ReleaseID] = true
+				runningByID[c.ID] = true
+			}
+		}
+		if svcs, sErr := e.store.ListServices(ctx, ""); sErr == nil {
+			for _, svc := range svcs {
+				if svc.Status == "running" && svc.ContainerID != "" && !runningByID[svc.ContainerID] {
+					if startErr := e.runtime.StartContainer(ctx, svc.ContainerID); startErr != nil {
+						e.log.Warn("reconcile: failed to restart service container", "service", svc.Name, slog.Any("error", startErr))
+					}
+				}
 			}
 		}
 		activeRoutes, _ := e.store.ListActiveRoutes(ctx)

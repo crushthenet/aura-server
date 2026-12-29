@@ -112,7 +112,7 @@ func (h *Handler) handleCreateBackup(w http.ResponseWriter, r *http.Request) {
 	filename := fmt.Sprintf("aura-backup-%s.tar.gz.enc", time.Now().UTC().Format("20060102T150405Z"))
 	outPath := filepath.Join(bkpDir, filename)
 
-	_, size, sum, err := backup.CreateBundle(r.Context(), h.store, outPath, keyPath)
+	_, size, sum, err := backup.CreateBundle(r.Context(), h.store, outPath, keyPath, backup.WithPostgresRuntime(h.runtime))
 	if err != nil {
 		rec, _ := h.store.CreateBackupRecord(r.Context(), state.BackupRecord{
 			ServerID:     h.serverID,
