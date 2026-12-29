@@ -132,6 +132,7 @@ func (m *Manager) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	}
 
 	cleanupFailed := func() {
+		_ = m.runtime.StopAndRemove(context.Background(), svc.ContainerName, 3*time.Second)
 		_ = m.runtime.RemoveNetwork(context.Background(), svc.NetworkName)
 		_ = m.store.DeleteService(context.Background(), svc.ID)
 	}

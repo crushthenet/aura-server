@@ -114,8 +114,10 @@ func (c *CaddyClient) RenderConfig(routes []RouteSpec) ([]byte, error) {
 			"handle": []map[string]any{
 				{
 					"handler": "headers",
-					"response": map[string][]string{
-						ReleaseMarkerHeader: {rt.ReleaseID},
+					"response": map[string]any{
+						"set": map[string][]string{
+							ReleaseMarkerHeader: {rt.ReleaseID},
+						},
 					},
 				},
 				{

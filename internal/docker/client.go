@@ -559,9 +559,23 @@ func (c *CLIRuntime) run(ctx context.Context, args ...string) (string, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("docker %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(out.String()))
+		return "", fmt.Errorf("docker %s: %w: %s", redactDockerArgs(args), err, policy.RedactSecrets(strings.TrimSpace(out.String())))
 	}
 	return out.String(), nil
+}
+
+func redactDockerArgs(args []string) string {
+	safe := make([]string, len(args))
+	copy(safe, args)
+	for i := 0; i < len(safe); i++ {
+		if (safe[i] == "-e" || safe[i] == "--env") && i+1 < len(safe) {
+			if eq := strings.IndexByte(safe[i+1], '='); eq >= 0 {
+				safe[i+1] = safe[i+1][:eq+1] + "[REDACTED]"
+			}
+			i++
+		}
+	}
+	return strings.Join(safe, " ")
 }
 
 func parseMappedPort(raw string) (int, error) {
