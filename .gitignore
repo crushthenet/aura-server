@@ -1,0 +1,19 @@
+# Binaries & build outputs
+bin/
+dist/
+*.exe
+*.out
+
+# Local dev & test state
+.aura-dev/
+*.db
+*.db-wal
+*.db-shm
+*.sock
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+prep/

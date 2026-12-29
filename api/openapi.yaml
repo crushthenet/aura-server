@@ -1,0 +1,132 @@
+openapi: 3.1.0
+info:
+  title: Aura Server Management API
+  version: 0.1.0
+  description: Local-first server management and transactional deployment API for aurad, aura CLI, and Ops Capn.
+servers:
+  - url: http://unix
+    description: Private Unix domain socket (default)
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Scoped Bearer token (aura_tok_...) bound to a server-side principal and scopes (read, deploy, rollback, admin).
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+  schemas:
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+    App:
+      type: object
+      properties:
+        id: { type: string }
+        server_id: { type: string }
+        name: { type: string }
+        default_host: { type: string }
+        active_release_id: { type: string }
+        desired_revision: { type: integer }
+        applied_revision: { type: integer }
+        status: { type: string }
+    Operation:
+      type: object
+      properties:
+        id: { type: string }
+        server_id: { type: string }
+        app_id: { type: string }
+        type: { type: string, enum: [deploy, rollback] }
+        status: { type: string, enum: [queued, running, succeeded, failed, needs_attention] }
+        stage: { type: string }
+        target_release_id: { type: string }
+        previous_release_id: { type: string }
+        error_code: { type: string }
+        error_message: { type: string }
+        recovery_action: { type: string }
+    Event:
+      type: object
+      properties:
+        id: { type: integer }
+        server_id: { type: string }
+        app_id: { type: string }
+        operation_id: { type: string }
+        type: { type: string }
+        stage: { type: string }
+        code: { type: string }
+        active_release: { type: string }
+        message: { type: string }
+        created_at: { type: string, format: date-time }
+paths:
+  /v1/server:
+    get:
+      summary: Server identity, capabilities, revisions, and resource headroom
+      responses:
+        '200': { description: Server status }
+  /v1/apps:
+    get:
+      summary: List all managed applications
+      responses:
+        '200': { description: App inventory }
+    post:
+      summary: Create a validated app record
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201': { description: Created app }
+        '409': { description: App or host already exists }
+  /v1/apps/{id}/sources:
+    post:
+      summary: Upload a size-limited tar.gz source snapshot
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201': { description: Stored source metadata }
+  /v1/apps/{id}/deployments:
+    post:
+      summary: Start an asynchronous deployment from a source ID
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': { description: Queued operation }
+        '409': { description: OPERATION_CONFLICT }
+  /v1/apps/{id}/releases:
+    get:
+      summary: List releases and rollback eligibility
+      responses:
+        '200': { description: Release list }
+  /v1/apps/{id}/rollbacks:
+    post:
+      summary: Activate a retained release without rebuilding
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': { description: Queued rollback operation }
+  /v1/apps/{id}/logs:
+    get:
+      summary: Fetch bounded, redacted logs for a release
+      responses:
+        '200': { description: Redacted container logs }
+  /v1/operations/{id}:
+    get:
+      summary: Get operation stage, steps, error, and recovery action
+      responses:
+        '200': { description: Operation details }
+  /v1/events:
+    get:
+      summary: Resumable SSE event stream (supports Last-Event-ID or ?after=)
+      responses:
+        '200': { description: text/event-stream }
