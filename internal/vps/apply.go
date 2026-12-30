@@ -64,7 +64,7 @@ func ApplyInstall(ctx context.Context, opts ApplyOptions) (string, error) {
 	step("Ensuring system users (aura-manager, aura, aura-git)")
 	_ = runSh(ctx, `id -u aura-manager >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo aura-manager`)
 	_ = runSh(ctx, `id -u aura >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin aura`)
-	_ = runSh(ctx, `id -u aura-git >/dev/null 2>&1 || useradd -m -s /usr/sbin/nologin aura-git`)
+	_ = runSh(ctx, `id -u aura-git >/dev/null 2>&1 && usermod -s /bin/sh aura-git || useradd -m -s /bin/sh aura-git`)
 
 	// 3. Install Docker Engine + docker-buildx + Git + UFW + UTC timezone
 	step("Installing Docker, docker-buildx, Git, UFW, and configuring UTC")
@@ -129,6 +129,30 @@ WantedBy=multi-user.target
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+
+	// 6. Wire restricted SSH git-push access for aura-git (forced aura git-shell via authorized_keys)
+	step("Configuring restricted SSH Git push (aura-git)")
+	authKeysPath := filepath.Join(opts.DataDir, "authorized_keys")
+	reposDir := filepath.Join(opts.DataDir, "repos")
+	devTokenPath := filepath.Join(opts.DataDir, "dev.token")
+	_ = os.MkdirAll(reposDir, 0o750)
+	if _, err := os.Stat(authKeysPath); os.IsNotExist(err) {
+		_ = os.WriteFile(authKeysPath, []byte("# Managed by aurad — do not edit manually.\n"), 0o640)
+	}
+	_ = runSh(ctx, fmt.Sprintf(
+		`chgrp aura-git %q %q %q %q 2>/dev/null || true; chmod 750 %q; chmod 640 %q %q 2>/dev/null || true; chmod 660 %q 2>/dev/null || true; chown -R aura-git:aura-git %q 2>/dev/null || true`,
+		opts.DataDir, authKeysPath, devTokenPath, sockPath,
+		opts.DataDir, authKeysPath, devTokenPath, sockPath, reposDir,
+	))
+	_ = os.MkdirAll("/etc/ssh/sshd_config.d", 0o755)
+	gitSSHCfg := fmt.Sprintf("# Managed by aura install\nMatch User aura-git\n    AuthorizedKeysFile %s\n    PasswordAuthentication no\n    AllowTcpForwarding no\n    X11Forwarding no\n", authKeysPath)
+	gitDropIn := "/etc/ssh/sshd_config.d/90-aura-git.conf"
+	if err := os.WriteFile(gitDropIn, []byte(gitSSHCfg), 0o644); err == nil {
+		if err := runSh(ctx, `sshd -t && (systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true)`); err != nil {
+			_ = os.Remove(gitDropIn)
+		}
+	}
+
 	step("Aura Server installed and running (socket: " + sockPath + ")")
 	return log.String(), nil
 }
